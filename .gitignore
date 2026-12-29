@@ -1,0 +1,3 @@
+# Hidden files that should not be uploaded
+.DS_Store
+~$*

@@ -1,0 +1,60 @@
+# Sends everything in Images/ to the Overleaf project each time something is uploaded here.
+# It only adds and updates files. Nothing is ever deleted in Overleaf.
+name: Sync images to Overleaf
+
+on:
+  push:
+    branches: [main]
+    paths: ["Images/**"]
+  workflow_dispatch: # Adds a "Run workflow" button
+
+permissions:
+  contents: read
+
+concurrency:
+  group: overleaf
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Copy Images/ to Overleaf
+        env:
+          OVERLEAF_TOKEN: ${{ secrets.OVERLEAF_TOKEN }}
+          SOURCE: https://github.com/${{ github.repository }}
+          OVERLEAF: https://git.overleaf.com/6b2e7d8625d180768b422dc8
+        run: |
+          if [ -z "$OVERLEAF_TOKEN" ]; then
+            echo "::error::The secret OVERLEAF_TOKEN is missing (Settings > Secrets and variables > Actions)"
+            exit 1
+          fi
+          git config --global user.name "GitHub image sync"
+          git config --global user.email "sync@users.noreply.github.com"
+          git clone --quiet --depth 1 "$SOURCE" source
+
+          # Two images with the same name would be mixed up in the thesis
+          find source/Images -type f ! -name README.md -printf '%f\n' | sort | uniq -d | while read -r name; do
+            echo "::warning::$name exists in more than one folder. Give the images different names."
+          done
+
+          # The token is only given to Overleaf
+          git config --global credential.https://git.overleaf.com.helper \
+            '!f() { echo username=git; echo "password=$OVERLEAF_TOKEN"; }; f'
+          for attempt in 1 2 3; do
+            copy="overleaf-$attempt"
+            git clone --quiet "$OVERLEAF" "$copy"
+            tar -C source --exclude=README.md --exclude=Images/Logos -cf - Images | tar -C "$copy" -xf -
+            git -C "$copy" add Images
+            if git -C "$copy" diff --cached --quiet; then
+              echo "Overleaf already has all the images"
+              exit 0
+            fi
+            git -C "$copy" diff --cached --name-status
+            git -C "$copy" commit --quiet -m "Images from GitHub"
+            if git -C "$copy" push --quiet origin HEAD; then
+              echo "The images are now in Overleaf"
+              exit 0
+            fi
+            sleep 10 # Someone was writing in Overleaf at the same time
+          done
+          exit 1
